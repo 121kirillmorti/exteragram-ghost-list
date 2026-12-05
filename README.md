@@ -32,6 +32,15 @@
 > доставляет сообщения в аккаунт, поэтому на других устройствах и в веб-версии
 > они будут видны. Собеседник не узнаёт, что вы его игнорируете.
 
+## Что нового в 1.1.0
+
+- Открытие скрытого чата блокируется — из списка, поиска и по ссылке.
+- Добавлен выбор пользователей из существующих диалогов.
+- Экран «Состояние и диагностика»: видно, какие хуки включились, есть
+  переустановка хуков и обновление списка.
+- Фильтр поиска контактов и резервный UI-фильтр списка чатов.
+- Уже открытый скрытый чат закрывается автоматически.
+
 ## Что делает
 
 - 🚫 Убирает личный чат из списка чатов, архива и папок.
@@ -41,6 +50,8 @@
 - ⌨️ Скрывает «печатает…», «прочитано», черновики и настройки уведомлений.
 - 🧹 При добавлении обнуляет счётчик непрочитанного у скрытого чата.
 - 🔎 Убирает сообщения скрытых пользователей из результатов поиска.
+- 🔒 Не даёт открыть скрытый чат — ни из списка, ни из поиска, ни по ссылке.
+- 🧭 Показывает, какие фильтры реально включились (экран «Состояние»).
 
 ## Установка
 
@@ -66,10 +77,16 @@
 
 Долгое нажатие на личный чат → **«Ghost List: скрыть / показать»**.
 
+### Выбором из существующих диалогов
+
+**Настройки плагина → «Выбрать из чатов»** — откроется список людей, с
+которыми у вас уже есть переписка (кто писал вам или кому писали вы).
+Напротив скрытых стоит `✓`. Нажмите на человека, чтобы скрыть или вернуть его.
+
 ### Вручную по ID или @username
 
-**Настройки плагина → Добавить пользователя** → введите числовой ID или
-`@username` → «Добавить в Ghost List».
+**Настройки плагина → «Добавить по ID или @username»** → введите числовой ID
+или `@username` → «Добавить в Ghost List».
 
 Там же можно посмотреть список скрытых, убрать любого из них и выключить
 блокировку звонков или весь плагин целиком.
@@ -89,10 +106,21 @@
 - **Секретные чаты.** Новые сообщения из секретного чата со скрытым
   пользователем отфильтровываются, но уже существующий диалог секретного чата
   может остаться в списке.
-- **Прямые ссылки.** Если открыть скрытый чат по прямой ссылке, история может
-  загрузиться и отобразиться.
 - **Фоновая работа.** Если exteraGram полностью выгружен из памяти, плагин не
   работает до следующего запуска приложения.
+
+## Если чат всё ещё открывается
+
+1. Откройте **Настройки плагина → «Состояние и диагностика»**.
+2. Все пункты должны быть с `✓`. Если есть `✗` — там же нажмите
+   **«Переустановить хуки»**.
+3. Нажмите **«Обновить список чатов»**.
+4. Проверьте, что в списке скрытых есть нужный человек, и перезапустите
+   exteraGram.
+
+Счётчики «Отфильтровано» на экране состояния растут, когда фильтр реально
+срабатывает. Если они стоят на нуле, а сообщения приходят — пришлите этот
+экран разработчику.
 
 ## Приватность
 
@@ -113,6 +141,11 @@ python3 -m py_compile ghost_list.py
 только внутри exteraGram, поэтому на десктопе py_compile проверяет только
 синтаксис.
 
+## Авторы
+
+- [@kotiktortiktech](https://t.me/kotiktortiktech) — разработка плагина
+- [@121kirillmorti](https://github.com/121kirillmorti) — идея и репозиторий
+
 ## Лицензия
 
 MIT. Смотрите [LICENSE](LICENSE).
@@ -123,7 +156,8 @@ MIT. Смотрите [LICENSE](LICENSE).
 
 A client-side ignore list for exteraGram. Add a user and their private chat
 disappears from the chat list; their new messages, notifications, typing/read
-updates and incoming calls are suppressed on this device.
+updates and incoming calls are suppressed on this device. Opening a hidden chat
+from the list, search or a link is blocked as well.
 
 **This is not a server-side block.** Telegram still delivers the messages to
 your account, so other devices will show them, and the other person is not
@@ -134,8 +168,14 @@ Install: download `ghost_list.plugin` from the
 [latest release](https://github.com/121kirillmorti/exteragram-ghost-list/releases/latest/download/ghost_list.plugin),
 send it to Saved Messages, open it in exteraGram and enable the plugin under
 **Settings → Plugins**. Add users from their profile menu, from the chat
-long-press menu, or manually by ID / `@username` in the plugin settings.
+long-press menu, from **“Choose from chats”** in the plugin settings, or
+manually by ID / `@username`.
+
+If a chat still opens, go to **plugin settings → “State & diagnostics”**, make
+sure every item is `✓`, then press **“Reinstall hooks”** and **“Refresh chat
+list”**.
 
 Requires exteraGram 12.5.1+ and plugin SDK 1.4.4.3+.
 
-MIT licensed.
+Authors: [@kotiktortiktech](https://t.me/kotiktortiktech),
+[@121kirillmorti](https://github.com/121kirillmorti). MIT licensed.

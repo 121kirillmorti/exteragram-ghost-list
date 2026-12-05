@@ -1,7 +1,8 @@
 # Ghost List — client-side "ignore" list for exteraGram.
 #
 # Hides chosen users from the chat list, suppresses their messages,
-# notifications, typing/read updates and incoming calls.
+# notifications, typing/read updates and incoming calls, and blocks
+# opening their chats from search or links.
 #
 # WARNING: this is a client-side filter. Telegram servers still deliver
 # the messages to your account, so other devices/clients will see them.
@@ -31,8 +32,13 @@ from client_utils import (
     send_request,
 )
 from hook_utils import find_class
-from java import jboolean, jint, jlong
-from java.lang import Integer as JInteger, Long as JLong, System
+from java import jarray, jboolean, jint, jlong
+from java.lang import (
+    Integer as JInteger,
+    Long as JLong,
+    String as JString,
+    System,
+)
 from java.util import ArrayList
 from org.telegram.messenger import NotificationCenter
 from org.telegram.tgnet import TLRPC
@@ -50,12 +56,12 @@ except Exception:
 __id__ = "ghost_list"
 __name__ = "Ghost List"
 __description__ = (
-    "Скрытые пользователи не появляются в списке чатов и не присылают "
-    "сообщения, уведомления, звонки. Добавление — из профиля, меню чата "
-    "или по ID/@username."
+    "Скрытые пользователи не появляются в списке чатов, не открываются из "
+    "поиска и ссылок и не присылают сообщения, уведомления, звонки. "
+    "Добавление — из профиля, меню чата, списка диалогов или по ID/@username."
 )
-__author__ = "@121kirillmorti"
-__version__ = "1.0.0"
+__author__ = "@kotiktortiktech, @121kirillmorti"
+__version__ = "1.1.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -69,6 +75,9 @@ SEARCH_REQUESTS = (
     "TL_messages_search",
     "TL_messages_searchGlobal",
 )
+OTHER_REQUESTS = ("TL_contacts_search",)
+ALL_REQUESTS = DIALOG_REQUESTS + SEARCH_REQUESTS + OTHER_REQUESTS
+
 PRIVATE_MESSAGE_UPDATES = (
     "TL_updateNewMessage",
     "TL_updateEditMessage",
@@ -85,6 +94,18 @@ PEER_UPDATES = (
     "TL_updateDialogPinned",
 )
 
+STATUS_LABELS = (
+    ("dialogs", "Список чатов: getDialogs"),
+    ("dialogs_array", "Список чатов: UI-фильтр"),
+    ("updates_ui", "Обновление списка чатов"),
+    ("updates", "Апдейты Telegram"),
+    ("storage", "Сохранение сообщений"),
+    ("notifications", "Уведомления"),
+    ("guard", "Блокировка открытия чата"),
+    ("resume_guard", "Закрытие уже открытого чата"),
+    ("requests", "Фильтр ответов сервера"),
+)
+
 
 def _safe_int(value, default=0):
     try:
@@ -99,6 +120,18 @@ def _peer_user_id(peer):
     return _safe_int(getattr(peer, "user_id", 0) if peer is not None else 0)
 
 
+def _dialog_id_of(dialog):
+    try:
+        return _safe_int(getattr(dialog, "id", 0))
+    except Exception:
+        return 0
+
+
+def _short_error(error):
+    text = str(error or "").strip().replace("\n", " ")
+    return text[:180]
+
+
 class GhostListPlugin(BasePlugin):
     _hidden = {}
     _gen = 0
@@ -108,6 +141,10 @@ class GhostListPlugin(BasePlugin):
     _unhooks = []
     _update_hook_on = False
     _lock = threading.RLock()
+    _status = {}
+    _status_errors = {}
+    _stats = {}
+    _chat_cls = None
 
     # ------------------------------------------------------------------ setup
 
@@ -120,16 +157,20 @@ class GhostListPlugin(BasePlugin):
         self._update_hook_on = False
         self._enabled = bool(self.get_setting("enabled", True))
         self._suppress_calls = bool(self.get_setting("suppress_calls", True))
+        self._status = {}
+        self._status_errors = {}
+        self._stats = {
+            "updates": 0,
+            "messages": 0,
+            "notifications": 0,
+            "opens": 0,
+            "dialogs": 0,
+        }
         self._load_hidden()
 
         self._install_java_hooks()
         self._sync_update_hook()
-
-        for name in DIALOG_REQUESTS + SEARCH_REQUESTS:
-            try:
-                self.add_hook(name)
-            except Exception:
-                self.log("cannot register hook %s: %s" % (name, traceback.format_exc()))
+        self._register_request_hooks()
 
         try:
             self.add_menu_item(
@@ -157,7 +198,10 @@ class GhostListPlugin(BasePlugin):
         except Exception:
             self.log("cannot add menu items: %s" % traceback.format_exc())
 
-        self.log("loaded, hidden users: %d" % len(self._hidden))
+        self.log(
+            "loaded v%s, hidden users: %d, status: %s"
+            % (__version__, len(self._hidden), self._status)
+        )
 
     def on_plugin_unload(self):
         for unhook in self._unhooks:
@@ -201,65 +245,122 @@ class GhostListPlugin(BasePlugin):
 
     # ------------------------------------------------------------- java hooks
 
+    def _mark(self, name, ok, error=""):
+        self._status[name] = bool(ok)
+        self._status_errors[name] = _short_error(error)
+
     def _install_java_hooks(self):
+        self._chat_cls = None
         self._install_get_dialogs_hook()
+        self._install_dialogs_array_hook()
         self._install_update_interface_hook()
         self._install_process_new_messages_hook()
         self._install_put_messages_hook()
+        self._install_present_guard_hook()
+        self._install_chat_resume_guard()
+
+    def _hook_failed(self, status_name, where, error):
+        self._mark(status_name, False, error)
+        self.log("%s hook failed: %s" % (where, traceback.format_exc()))
 
     def _install_get_dialogs_hook(self):
         try:
             cls = find_class("org.telegram.messenger.MessagesController")
-            if cls is None:
-                return
             method = cls.getDeclaredMethod("getDialogs", jint)
             method.setAccessible(True)
             unhook = self.hook_method(method, after=self._hook_get_dialogs)
-            if unhook is not None:
-                self._unhooks.append(unhook)
-        except Exception:
-            self.log("getDialogs hook failed: %s" % traceback.format_exc())
+            if unhook is None:
+                raise RuntimeError("hook_method returned None")
+            self._unhooks.append(unhook)
+            self._mark("dialogs", True)
+        except Exception as e:
+            self._hook_failed("dialogs", "getDialogs", e)
+
+    def _install_dialogs_array_hook(self):
+        try:
+            cls = find_class("org.telegram.ui.DialogsActivity")
+            method = cls.getDeclaredMethod(
+                "getDialogsArray", jint, jint, jint, jboolean
+            )
+            method.setAccessible(True)
+            unhook = self.hook_method(method, after=self._hook_get_dialogs_array)
+            if unhook is None:
+                raise RuntimeError("hook_method returned None")
+            self._unhooks.append(unhook)
+            self._mark("dialogs_array", True)
+        except Exception as e:
+            self._hook_failed("dialogs_array", "getDialogsArray", e)
 
     def _install_update_interface_hook(self):
         try:
             cls = find_class("org.telegram.messenger.MessagesController")
-            if cls is None:
-                return
             method = cls.getDeclaredMethod(
                 "updateInterfaceWithMessages", jlong, ArrayList, jint
             )
             method.setAccessible(True)
             unhook = self.hook_method(method, before=self._hook_update_interface)
-            if unhook is not None:
-                self._unhooks.append(unhook)
-        except Exception:
-            self.log("updateInterfaceWithMessages hook failed: %s" % traceback.format_exc())
+            if unhook is None:
+                raise RuntimeError("hook_method returned None")
+            self._unhooks.append(unhook)
+            self._mark("updates_ui", True)
+        except Exception as e:
+            self._hook_failed("updates_ui", "updateInterfaceWithMessages", e)
 
     def _install_process_new_messages_hook(self):
         try:
             cls = find_class("org.telegram.messenger.NotificationsController")
-            if cls is None:
-                return
             unhooks = self.hook_all_methods(
                 cls, "processNewMessages", before=self._hook_process_new_messages
             )
-            if unhooks:
-                self._unhooks.extend(unhooks)
-        except Exception:
-            self.log("processNewMessages hook failed: %s" % traceback.format_exc())
+            if not unhooks:
+                raise RuntimeError("no processNewMessages overloads found")
+            self._unhooks.extend(unhooks)
+            self._mark("notifications", True)
+        except Exception as e:
+            self._hook_failed("notifications", "processNewMessages", e)
 
     def _install_put_messages_hook(self):
         try:
             cls = find_class("org.telegram.messenger.MessagesStorage")
-            if cls is None:
-                return
             unhooks = self.hook_all_methods(
                 cls, "putMessages", before=self._hook_put_messages
             )
-            if unhooks:
-                self._unhooks.extend(unhooks)
-        except Exception:
-            self.log("putMessages hook failed: %s" % traceback.format_exc())
+            if not unhooks:
+                raise RuntimeError("no putMessages overloads found")
+            self._unhooks.extend(unhooks)
+            self._mark("storage", True)
+        except Exception as e:
+            self._hook_failed("storage", "putMessages", e)
+
+    def _install_present_guard_hook(self):
+        try:
+            self._chat_cls = find_class("org.telegram.ui.ChatActivity")
+            layout_cls = find_class("org.telegram.ui.ActionBar.ActionBarLayout")
+            params_cls = find_class(
+                "org.telegram.ui.ActionBar.INavigationLayout$NavigationParams"
+            )
+            method = layout_cls.getDeclaredMethod("presentFragment", params_cls)
+            method.setAccessible(True)
+            unhook = self.hook_method(method, before=self._hook_present_fragment)
+            if unhook is None:
+                raise RuntimeError("hook_method returned None")
+            self._unhooks.append(unhook)
+            self._mark("guard", True)
+        except Exception as e:
+            self._hook_failed("guard", "presentFragment", e)
+
+    def _install_chat_resume_guard(self):
+        try:
+            cls = self._chat_cls or find_class("org.telegram.ui.ChatActivity")
+            method = cls.getDeclaredMethod("onResume")
+            method.setAccessible(True)
+            unhook = self.hook_method(method, after=self._hook_chat_resume)
+            if unhook is None:
+                raise RuntimeError("hook_method returned None")
+            self._unhooks.append(unhook)
+            self._mark("resume_guard", True)
+        except Exception as e:
+            self._hook_failed("resume_guard", "ChatActivity.onResume", e)
 
     # ----------------------------------------------------------- java filters
 
@@ -293,13 +394,81 @@ class GhostListPlugin(BasePlugin):
                 filtered = ArrayList()
                 for index in range(size):
                     dialog = result.get(index)
-                    if not self._is_hidden_dialog_id(_safe_int(dialog.id)):
+                    if not self._is_hidden_dialog_id(_dialog_id_of(dialog)):
                         filtered.add(dialog)
                 self._dlg_cache[key] = (signature, filtered)
+                self._stats["dialogs"] = size - _safe_int(filtered.size())
             if _safe_int(filtered.size()) != size:
                 param.setResult(ArrayList(filtered))
         except Exception:
             self.log("getDialogs filter error: %s" % traceback.format_exc())
+
+    def _hook_get_dialogs_array(self, param):
+        try:
+            if not self._enabled or not self._hidden:
+                return
+            result = param.getResult()
+            if result is None or result.size() == 0:
+                return
+            filtered = ArrayList()
+            changed = False
+            for index in range(result.size()):
+                dialog = result.get(index)
+                if dialog is not None and self._is_hidden_dialog_id(
+                    _dialog_id_of(dialog)
+                ):
+                    changed = True
+                    continue
+                filtered.add(dialog)
+            if changed:
+                param.setResult(filtered)
+        except Exception:
+            self.log("getDialogsArray filter error: %s" % traceback.format_exc())
+
+    def _hook_present_fragment(self, param):
+        try:
+            if not self._enabled or not self._hidden or self._chat_cls is None:
+                return
+            params = param.args[0]
+            if params is None:
+                return
+            fragment = getattr(params, "fragment", None)
+            if fragment is None or not isinstance(fragment, self._chat_cls):
+                return
+            dialog_id = _safe_int(fragment.getDialogId())
+            if not dialog_id or dialog_id not in self._hidden:
+                return
+            param.setResult(False)
+            self._stats["opens"] += 1
+            self._bulletin("Этот чат скрыт в Ghost List", "error")
+        except Exception:
+            self.log("presentFragment guard error: %s" % traceback.format_exc())
+
+    def _hook_chat_resume(self, param):
+        try:
+            if not self._enabled or not self._hidden:
+                return
+            chat = param.thisObject
+            if chat is None:
+                return
+            dialog_id = _safe_int(chat.getDialogId())
+            if not dialog_id or dialog_id not in self._hidden:
+                return
+            self._stats["opens"] += 1
+            self._bulletin("Этот чат скрыт в Ghost List", "error")
+
+            def close():
+                try:
+                    chat.finishFragment()
+                except Exception:
+                    try:
+                        chat.finish()
+                    except Exception:
+                        pass
+
+            run_on_ui_thread(close)
+        except Exception:
+            self.log("ChatActivity.onResume guard error: %s" % traceback.format_exc())
 
     def _hook_update_interface(self, param):
         try:
@@ -315,6 +484,7 @@ class GhostListPlugin(BasePlugin):
                 message = messages.get(index)
                 if message is not None and not message.isOut():
                     param.setResult(False)
+                    self._stats["messages"] += 1
                     return
         except Exception:
             self.log("updateInterfaceWithMessages filter error: %s" % traceback.format_exc())
@@ -332,6 +502,7 @@ class GhostListPlugin(BasePlugin):
                     continue
                 if self._is_hidden_dialog_id(_safe_int(message.getDialogId())):
                     messages.remove(index)
+                    self._stats["notifications"] += 1
         except Exception:
             self.log("processNewMessages filter error: %s" % traceback.format_exc())
 
@@ -353,6 +524,7 @@ class GhostListPlugin(BasePlugin):
                     pass
                 if self._is_hidden_dialog_id(self._message_dialog_id(message)):
                     messages.remove(index)
+                    self._stats["messages"] += 1
         except Exception:
             self.log("putMessages filter error: %s" % traceback.format_exc())
 
@@ -390,7 +562,9 @@ class GhostListPlugin(BasePlugin):
             elif not self._hidden and self._update_hook_on:
                 self.remove_hook("TL_update")
                 self._update_hook_on = False
-        except Exception:
+            self._mark("updates", True)
+        except Exception as e:
+            self._mark("updates", False, e)
             self.log("cannot sync update hook: %s" % traceback.format_exc())
 
     def on_update_hook(self, update_name: str, account: int, update: Any) -> HookResult:
@@ -399,6 +573,7 @@ class GhostListPlugin(BasePlugin):
         try:
             user_id = self._update_user_id(update_name, account, update)
             if user_id and user_id in self._hidden:
+                self._stats["updates"] += 1
                 return HookResult(strategy=HookStrategy.CANCEL)
         except Exception:
             self.log("update filter error (%s): %s" % (update_name, traceback.format_exc()))
@@ -454,6 +629,22 @@ class GhostListPlugin(BasePlugin):
 
     # -------------------------------------------------------- request filters
 
+    def _register_request_hooks(self):
+        registered = 0
+        last_error = None
+        for name in ALL_REQUESTS:
+            try:
+                self.add_hook(name)
+                registered += 1
+            except Exception as e:
+                last_error = e
+                self.log("cannot register hook %s: %s" % (name, traceback.format_exc()))
+        self._mark(
+            "requests",
+            registered == len(ALL_REQUESTS),
+            last_error or "",
+        )
+
     def post_request_hook(
         self, request_name: str, account: int, response: Any, error: Any
     ) -> HookResult:
@@ -471,6 +662,10 @@ class GhostListPlugin(BasePlugin):
                 changed = self._filter_messages_list(
                     getattr(response, "messages", None)
                 ) or changed
+            if request_name == "TL_contacts_search":
+                changed = self._filter_peers_list(
+                    getattr(response, "results", None)
+                ) or changed
         except Exception:
             self.log("response filter error (%s): %s" % (request_name, traceback.format_exc()))
         if changed:
@@ -483,7 +678,7 @@ class GhostListPlugin(BasePlugin):
         changed = False
         for index in range(dialogs.size() - 1, -1, -1):
             dialog = dialogs.get(index)
-            if dialog is not None and self._is_hidden_dialog_id(_safe_int(dialog.id)):
+            if dialog is not None and self._is_hidden_dialog_id(_dialog_id_of(dialog)):
                 dialogs.remove(index)
                 changed = True
         return changed
@@ -498,6 +693,17 @@ class GhostListPlugin(BasePlugin):
                 self._message_dialog_id(message)
             ):
                 messages.remove(index)
+                changed = True
+        return changed
+
+    def _filter_peers_list(self, peers):
+        if peers is None:
+            return False
+        changed = False
+        for index in range(peers.size() - 1, -1, -1):
+            peer = peers.get(index)
+            if peer is not None and _peer_user_id(peer) in self._hidden:
+                peers.remove(index)
                 changed = True
         return changed
 
@@ -572,6 +778,127 @@ class GhostListPlugin(BasePlugin):
         except Exception:
             self.log(text)
 
+    def _persist_hidden(self, payload, reload):
+        try:
+            self.set_setting("hidden_users", payload, reload_settings=reload)
+            return True
+        except Exception:
+            self.log("set_setting failed: %s" % traceback.format_exc())
+            try:
+                self.set_setting("hidden_users", payload, reload_settings=False)
+                return True
+            except Exception:
+                self.log("set_setting fallback failed: %s" % traceback.format_exc())
+                return False
+
+    def _reload_settings(self):
+        try:
+            from com.exteragram.messenger.plugins import PluginsController
+
+            PluginsController.getInstance().loadPluginSettings(self.id)
+        except Exception:
+            self.log("reload settings failed: %s" % traceback.format_exc())
+
+    # -------------------------------------------------------------- picker
+
+    def _private_dialog_rows(self, account=None, limit=100):
+        rows = []
+        try:
+            controller = get_messages_controller(account)
+            dialogs_dict = controller.dialogs_dict
+            raw = []
+            for index in range(dialogs_dict.size()):
+                dialog_id = _safe_int(dialogs_dict.keyAt(index))
+                if dialog_id <= 0:
+                    continue
+                dialog = dialogs_dict.valueAt(index)
+                if dialog is None:
+                    continue
+                try:
+                    if dialog.getClass().getSimpleName() == "TL_dialogFolder":
+                        continue
+                except Exception:
+                    pass
+                raw.append(
+                    (dialog_id, _safe_int(getattr(dialog, "top_message", 0)))
+                )
+            raw.sort(key=lambda item: item[1], reverse=True)
+            seen = set()
+            for dialog_id, _ in raw:
+                if dialog_id in seen:
+                    continue
+                seen.add(dialog_id)
+                try:
+                    if controller.getUser(JLong(dialog_id)) is None:
+                        continue
+                except Exception:
+                    pass
+                rows.append(
+                    (
+                        dialog_id,
+                        self._lookup_name(dialog_id, account),
+                        dialog_id in self._hidden,
+                    )
+                )
+                if len(rows) >= limit:
+                    break
+        except Exception:
+            self.log("picker collect error: %s" % traceback.format_exc())
+        return rows
+
+    def _open_picker(self, _view=None):
+        rows = self._private_dialog_rows()
+        if not rows:
+            self._bulletin("Личных чатов пока нет", "error")
+            return
+        if AlertDialogBuilder is None:
+            self._bulletin("Диалоги недоступны в этой сборке", "error")
+            return
+        fragment = None
+        try:
+            fragment = get_last_fragment()
+        except Exception:
+            pass
+        context = None
+        if fragment is not None:
+            try:
+                context = fragment.getParentActivity()
+            except Exception:
+                context = None
+        if context is None:
+            self._bulletin("Не удалось открыть список чатов", "error")
+            return
+
+        labels = [
+            ("✓ " if hidden else "") + name for _, name, hidden in rows
+        ]
+        user_ids = [user_id for user_id, _, _ in rows]
+        names = [name for _, name, _ in rows]
+        try:
+            java_items = jarray(JString)(labels)
+        except Exception:
+            java_items = labels
+        try:
+            builder = AlertDialogBuilder(context)
+            builder.set_title("Выбрать из чатов")
+            builder.set_message(
+                "Кто вам писал или кому писали вы. ✓ — уже скрыт."
+            )
+            builder.set_items(
+                java_items,
+                lambda _builder, which: self._toggle_from_picker(
+                    user_ids[which], names[which]
+                ),
+            )
+            builder.set_negative_button("Закрыть", None)
+            builder.show()
+        except Exception:
+            self.log("picker dialog error: %s" % traceback.format_exc())
+            self._bulletin("Не удалось открыть список чатов", "error")
+
+    def _toggle_from_picker(self, user_id, name):
+        self._toggle_user(None, user_id, name)
+
     # ------------------------------------------------------------ actions
 
     def _add_hidden(self, user_id, name="", reload=False):
@@ -584,7 +911,7 @@ class GhostListPlugin(BasePlugin):
             self._gen += 1
             payload = self._dump_hidden()
         self._dlg_cache.clear()
-        self.set_setting("hidden_users", payload, reload_settings=reload)
+        self._persist_hidden(payload, reload)
         self._sync_update_hook()
         self._reset_unread(user_id)
         self._notify_dialogs_changed()
@@ -597,7 +924,7 @@ class GhostListPlugin(BasePlugin):
             self._gen += 1
             payload = self._dump_hidden()
         self._dlg_cache.clear()
-        self.set_setting("hidden_users", payload, reload_settings=reload)
+        self._persist_hidden(payload, reload)
         self._sync_update_hook()
         self._notify_dialogs_changed()
 
@@ -721,6 +1048,12 @@ class GhostListPlugin(BasePlugin):
             ),
             Divider(),
             Text(
+                text="Или выберите из чатов",
+                subtext="Список людей, с которыми у вас уже есть переписка",
+                icon="msg_chats",
+                on_click=self._open_picker,
+            ),
+            Text(
                 text="Быстрее всего — открыть профиль пользователя и выбрать "
                 "«Ghost List: скрыть / показать».",
                 subtext="Плагин работает только на этом устройстве.",
@@ -796,14 +1129,101 @@ class GhostListPlugin(BasePlugin):
         if self._add_hidden(user_id, name, reload=True):
             self._bulletin("%s скрыт" % name, "success")
 
+    def _status_page(self):
+        hidden_count = len(self._hidden)
+        rows = [
+            Header(text="Состояние"),
+            Text(
+                text="Скрыто пользователей: %d" % hidden_count,
+                icon="msg_user",
+            ),
+            Text(
+                text="Отфильтровано: сообщений %d, апдейтов %d, "
+                "уведомлений %d, открытий %d"
+                % (
+                    self._stats.get("messages", 0),
+                    self._stats.get("updates", 0),
+                    self._stats.get("notifications", 0),
+                    self._stats.get("opens", 0),
+                ),
+                subtext="Счётчики растут, когда фильтр действительно срабатывает",
+                icon="msg_info",
+            ),
+            Divider(text="Проверка хуков"),
+        ]
+        for key, label in STATUS_LABELS:
+            ok = bool(self._status.get(key))
+            error = self._status_errors.get(key) or ""
+            rows.append(
+                Text(
+                    text=("✓ " if ok else "✗ ") + label,
+                    subtext=("" if ok else (error or "хук не установлен")),
+                    icon="msg_done" if ok else "msg_error",
+                    red=not ok,
+                )
+            )
+        rows.extend(
+            [
+                Divider(),
+                Text(
+                    text="Переустановить хуки",
+                    accent=True,
+                    icon="msg_retry",
+                    on_click=self._reinstall_hooks,
+                ),
+                Text(
+                    text="Обновить список чатов",
+                    icon="msg_retry",
+                    on_click=self._refresh_dialogs,
+                ),
+                Text(
+                    text="Если какой-то пункт ✗ — напишите разработчику и "
+                    "приложите этот экран.",
+                    subtext="Версия %s" % __version__,
+                    icon="msg_info",
+                ),
+            ]
+        )
+        return rows
+
+    def _reinstall_hooks(self, _view=None):
+        for unhook in self._unhooks:
+            try:
+                self.unhook_method(unhook)
+            except Exception:
+                pass
+        self._unhooks = []
+        try:
+            self.remove_hook("TL_update")
+        except Exception:
+            pass
+        self._update_hook_on = False
+        self._status = {}
+        self._status_errors = {}
+        self._install_java_hooks()
+        self._sync_update_hook()
+        self._register_request_hooks()
+        self._reload_settings()
+        ok = sum(1 for key, _ in STATUS_LABELS if self._status.get(key))
+        self._bulletin(
+            "Хуки: %d/%d" % (ok, len(STATUS_LABELS)),
+            "success" if ok == len(STATUS_LABELS) else "error",
+        )
+
+    def _refresh_dialogs(self, _view=None):
+        self._dlg_cache.clear()
+        self._notify_dialogs_changed()
+        self._bulletin("Список чатов обновлён", "info")
+
     def create_settings(self) -> List[Any]:
         hidden = dict(self._hidden)
         items = [
             Header(text="Ghost List"),
             Text(
-                text="Скрытые пользователи не появляются в списке чатов.",
+                text="Скрытые пользователи исчезают из списка чатов.",
                 subtext="Их сообщения, уведомления, звонки, печатание и "
-                "прочтения не доходят до этого устройства.",
+                "прочтения не доходят до этого устройства, а открыть чат "
+                "не получится даже из поиска.",
                 icon="msg_info",
             ),
             Switch(
@@ -847,10 +1267,23 @@ class GhostListPlugin(BasePlugin):
             [
                 Divider(),
                 Text(
-                    text="Добавить пользователя",
-                    subtext="По ID или @username",
+                    text="Выбрать из чатов",
+                    subtext="Кто вам писал или кому писали вы",
+                    icon="msg_chats",
+                    on_click=self._open_picker,
+                ),
+                Text(
+                    text="Добавить по ID или @username",
+                    subtext="Если человека нет в списке чатов",
                     icon="msg_add",
                     create_sub_fragment=self._add_page,
+                ),
+                Divider(),
+                Text(
+                    text="Состояние и диагностика",
+                    subtext="Проверить, что все фильтры включились",
+                    icon="msg_info",
+                    create_sub_fragment=self._status_page,
                 ),
                 Divider(),
                 Text(
