@@ -1,4 +1,27 @@
-# Ghost List для exteraGram
+<p align="center">
+  <img src="assets/logo.png" width="168" alt="Ghost List logo">
+</p>
+
+<h1 align="center">Ghost List</h1>
+
+<p align="center">
+  <b>Тихий игнор-лист для exteraGram</b><br>
+  Скрытые пользователи исчезают из списка чатов и больше не звонят, не пишут и не уведомляют.
+</p>
+
+<p align="center">
+  <a href="https://github.com/121kirillmorti/exteragram-ghost-list/releases/latest">
+    <img src="https://img.shields.io/github/v/release/121kirillmorti/exteragram-ghost-list?style=for-the-badge&color=7C6BFF&label=release" alt="Latest release">
+  </a>
+  <img src="https://img.shields.io/badge/exteraGram-12.5.1%2B-2AABEE?style=for-the-badge" alt="exteraGram 12.5.1+">
+  <img src="https://img.shields.io/badge/license-MIT-22C55E?style=for-the-badge" alt="MIT license">
+</p>
+
+<p align="center">
+  <a href="https://github.com/121kirillmorti/exteragram-ghost-list/releases/latest/download/ghost_list.plugin">
+    <img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-ghost_list.plugin-6D5CF5?style=for-the-badge&logo=telegram&logoColor=white" alt="Download ghost_list.plugin">
+  </a>
+</p>
 
 Плагин-«игнор-лист»: добавляете пользователя в список — и он пропадает из вашей
 жизни в клиенте. Его личный чат исчезает из списка чатов, новые сообщения не
@@ -21,14 +44,16 @@
 
 ## Установка
 
-1. Скачайте [`ghost_list.plugin`](ghost_list.plugin) (или `ghost_list.py` — это
-   один и тот же файл).
+1. Скачайте [`ghost_list.plugin`](https://github.com/121kirillmorti/exteragram-ghost-list/releases/latest/download/ghost_list.plugin)
+   из последнего релиза (или `ghost_list.py` из репозитория — это один и тот же файл).
 2. Отправьте файл в «Избранное» (Saved Messages) в Telegram.
 3. Откройте файл в exteraGram и подтвердите установку плагина.
 4. Включите плагин в **exteraGram → Настройки → Плагины**.
 
 Требования: exteraGram **12.5.1+**, SDK плагинов **1.4.4.3+**, Python 3.11
 (встроен в exteraGram).
+
+Все версии и файлы — в разделе [Releases](https://github.com/121kirillmorti/exteragram-ghost-list/releases).
 
 ## Как пользоваться
 
@@ -105,10 +130,11 @@ your account, so other devices will show them, and the other person is not
 notified that you ignore them. Group chats are not affected. If the app is
 killed, filtering stops until the next launch.
 
-Install: send `ghost_list.plugin` to Saved Messages, open it in exteraGram and
-enable the plugin under **Settings → Plugins**. Add users from their profile
-menu, from the chat long-press menu, or manually by ID / `@username` in the
-plugin settings.
+Install: download `ghost_list.plugin` from the
+[latest release](https://github.com/121kirillmorti/exteragram-ghost-list/releases/latest/download/ghost_list.plugin),
+send it to Saved Messages, open it in exteraGram and enable the plugin under
+**Settings → Plugins**. Add users from their profile menu, from the chat
+long-press menu, or manually by ID / `@username` in the plugin settings.
 
 Requires exteraGram 12.5.1+ and plugin SDK 1.4.4.3+.
 

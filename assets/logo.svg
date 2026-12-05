@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Ghost List logo">
+  <defs>
+    <linearGradient id="bg" x1="52" y1="36" x2="468" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C6BFF"/>
+      <stop offset="0.5" stop-color="#3B2B8F"/>
+      <stop offset="1" stop-color="#131029"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(256 190) scale(225)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C3B6FF" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#C3B6FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ghost" x1="256" y1="92" x2="256" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E7E2FF"/>
+    </linearGradient>
+    <filter id="shadow" x="72" y="56" width="368" height="400" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="20" stdDeviation="20" flood-color="#080617" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect x="0.75" y="0.75" width="510.5" height="510.5" rx="115.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1.5"/>
+  <circle cx="256" cy="190" r="225" fill="url(#glow)"/>
+
+  <g filter="url(#shadow)">
+    <path d="M256 92
+             C 177 92 124 152 124 236
+             L 124 372
+             Q 154 398 184 372
+             Q 214 398 244 372
+             Q 274 398 304 372
+             Q 334 398 364 372
+             L 364 236
+             C 364 152 335 92 256 92 Z"
+          fill="url(#ghost)"/>
+  </g>
+
+  <!-- eyes -->
+  <ellipse cx="206" cy="212" rx="17" ry="21" fill="#2B2163"/>
+  <ellipse cx="306" cy="212" rx="17" ry="21" fill="#2B2163"/>
+  <circle cx="211" cy="205" r="5" fill="#FFFFFF" fill-opacity="0.85"/>
+  <circle cx="311" cy="205" r="5" fill="#FFFFFF" fill-opacity="0.85"/>
+
+  <!-- list rows -->
+  <g fill="#5A49C7">
+    <circle cx="186" cy="276" r="7"/>
+    <rect x="205" y="270" width="125" height="12" rx="6"/>
+    <circle cx="186" cy="310" r="7"/>
+    <rect x="205" y="304" width="95" height="12" rx="6"/>
+    <circle cx="186" cy="344" r="7"/>
+    <rect x="205" y="338" width="117" height="12" rx="6"/>
+  </g>
+</svg>
